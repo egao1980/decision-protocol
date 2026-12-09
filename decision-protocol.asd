@@ -1,7 +1,7 @@
 (defsystem "decision-protocol"
   :version "0.1.1"
   :description "CLOS decision protocol for cl-stack (typed batched probabilities)"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ()
   :serial t
