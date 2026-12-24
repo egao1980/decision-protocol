@@ -13,7 +13,7 @@
   :in-order-to ((test-op (test-op "decision-protocol/tests"))))
 
 (defsystem "decision-protocol/tests"
-  :depends-on ("decision-protocol" "rove")
+  :depends-on ("decision-protocol" (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2"))
   :pathname "tests"
   :serial t
   :components ((:file "package")
