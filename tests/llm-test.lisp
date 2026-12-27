@@ -19,8 +19,8 @@
 (deftest llm-letters-become-mass
   (let* ((seen (list nil))
          (backend (decision-protocol/llm:make-llm-decision-backend
-                   (%llm (list (cons "A" (%ln 0.5)) (cons " B" (%ln 0.2))
-                               (cons "B" (%ln 0.1)) (cons "The" (%ln 0.2)))
+                   (%llm (list (cons "A" (%ln 1/2)) (cons " B" (%ln 1/5))
+                               (cons "B" (%ln 1/10)) (cons "The" (%ln 1/5)))
                          seen)))
          (result (decision-protocol:decide
                   backend '(:state "The mug is cracked."
