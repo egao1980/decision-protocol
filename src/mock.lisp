@@ -10,9 +10,10 @@
    (handler :initarg :handler :accessor mock-decision-handler :initform nil)
    (fail-ids :initarg :fail-ids :accessor mock-decision-fail-ids :initform nil)
    (capabilities :initarg :capabilities :accessor mock-decision-capabilities
-                 :initform '(:batch :permute :separate)))
+                 :initform '(:batch :permute :separate :box :images :none)))
   (:documentation
-   "Fixture backend. ANSWERS is an alist/hash of question-id → mass.
+   "Fixture backend. ANSWERS is an alist/hash of question-id → mass, or a
+    DECISION-ANSWER (the only form for a box question or a refusal).
     RULE is :uniform, :first, or :last when the table has no entry.
     HANDLER, when set, is (lambda (backend question) mass-or-answer).
     Question ids are lookup keys only — not treated as model text."))
@@ -22,7 +23,8 @@
 
 (defun make-mock-decision-backend (&key answers (rule :uniform) handler
                                      fail-ids
-                                     (capabilities '(:batch :permute :separate)))
+                                     (capabilities '(:batch :permute :separate
+                                                     :box :images :none)))
   (make-instance 'mock-decision-backend
                  :answers answers
                  :rule rule
@@ -105,7 +107,8 @@
      (%schema-error (format nil "mock mass for ~s is not an alist" (question-id question))
                     :question question))))
 
-(defun %mock-mass (backend question)
+(defun %mock-object (backend question)
+  "The configured mass or answer for QUESTION, else the rule's mass."
   (when (member (question-id question) (mock-decision-fail-ids backend)
                 :test #'equal)
     (error 'decision-error
@@ -114,20 +117,33 @@
                             (question-id question))))
   (cond
     ((mock-decision-handler backend)
-     (%coerce-mass (funcall (mock-decision-handler backend) backend question)
-                   question))
+     (funcall (mock-decision-handler backend) backend question))
+    ((%lookup-mass backend question))
+    ((box-question-p question)
+     (%schema-error (format nil "mock has no box for ~s" (question-id question))
+                    :question question))
     (t
-     (let ((found (%lookup-mass backend question)))
-       (if found
-           (%coerce-mass found question)
-           (%rule-mass (or (mock-decision-rule backend) :uniform)
-                       (question-options question)))))))
+     (%rule-mass (or (mock-decision-rule backend) :uniform)
+                 (question-options question)))))
 
 (defun %mock-answer (backend question)
   ;; Isolation: only QUESTION is consulted. Sibling text is never read.
-  (let* ((mass (normalize-mass (%mock-mass backend question)))
-         (dist (make-probability-distribution :mass mass)))
-    (make-decision-answer :question question :distribution dist)))
+  (let ((object (%mock-object backend question)))
+    (typecase object
+      (box-answer
+       (make-box-answer :question question
+                        :region (box-answer-region object)
+                        :confidence (box-answer-confidence object)))
+      (refused-answer
+       (make-refused-answer :question question
+                            :rationale (decision-answer-rationale object)))
+      (t
+       (let ((mass (normalize-mass (%coerce-mass object question))))
+         (make-decision-answer
+          :question question
+          :distribution (make-probability-distribution :mass mass)
+          :none-probability (and (decision-answer-p object)
+                                 (decision-answer-none-probability object))))))))
 
 (defmethod decide ((backend mock-decision-backend) request)
   (let* ((request (coerce-decision-request request))
@@ -192,6 +208,9 @@
     (unless question
       (%schema-error (format nil "no question with id ~s" question-id)
                      :request request))
+    (when (box-question-p question)
+      (%schema-error "a box question has no options to permute"
+                     :request request :question question))
     (loop repeat (max 1 n-perm)
           collect
           (let* ((shuffled (%shuffle (%criteria-items question) rng))

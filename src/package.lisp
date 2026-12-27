@@ -80,6 +80,40 @@
            #:decide-separate
            #:resolve-model
            #:concentration
+           #:answer-confidence
+           #:backend-limit
+           #:check-decision-request
+           #:decision-rate-limited
+           #:decision-rate-limited-retry-after
+           #:decision-image
+           #:decision-image-p
+           #:make-decision-image
+           #:decision-image-octets
+           #:decision-image-url
+           #:decision-image-format
+           #:map-content-images
+           #:content-has-image-p
+           #:box-question
+           #:box-question-p
+           #:make-box-question
+           #:box-region
+           #:make-box-region
+           #:box-region-top
+           #:box-region-bottom
+           #:box-region-left
+           #:box-region-right
+           #:box-region-pixels
+           #:box-answer
+           #:box-answer-p
+           #:make-box-answer
+           #:box-answer-region
+           #:box-answer-confidence
+           #:refused-answer
+           #:refused-answer-p
+           #:make-refused-answer
+           #:decision-answer-none-probability
+           #:decision-request-allow-none
+           #:decision-usage-cached-input-tokens
            #:normalize-mass
 
            #:mock-decision-backend

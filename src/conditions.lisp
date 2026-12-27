@@ -17,6 +17,15 @@
              (format s "decision backend unavailable~@[: ~a~]"
                      (decision-error-message c)))))
 
+(define-condition decision-rate-limited (decision-unavailable)
+  ((retry-after :initarg :retry-after
+                :reader decision-rate-limited-retry-after :initform nil))
+  (:documentation "Too many requests. RETRY-AFTER is in seconds, or NIL.")
+  (:report (lambda (c s)
+             (format s "decision rate limited~@[, retry after ~a s~]~@[: ~a~]"
+                     (decision-rate-limited-retry-after c)
+                     (decision-error-message c)))))
+
 (define-condition decision-timeout (decision-error)
   ((limit :initarg :limit :reader decision-timeout-limit :initform nil))
   (:report (lambda (c s)
