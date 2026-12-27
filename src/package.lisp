@@ -83,6 +83,7 @@
            #:answer-confidence
            #:backend-limit
            #:check-decision-request
+           #:map-decision-questions
            #:decision-rate-limited
            #:decision-rate-limited-retry-after
            #:decision-image

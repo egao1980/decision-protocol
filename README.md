@@ -5,6 +5,8 @@ Lispy **CLOS** decision API for [cl-stack](https://github.com/egao1980/cl-stack)
 | System | Role | Repo |
 |--------|------|------|
 | `decision-protocol` (`stack-decision`) | Protocol / API + in-tree mock | this repo |
+| `decision-protocol/llm` | Decisions from any `llm-protocol` model with token log probabilities | this repo |
+| `decision-backend-http` | Jev, Kev and other `/v1/systemone` servers, OpenAI Decisions | [repo](https://github.com/egao1980/decision-backend-http) |
 
 `(answer-confidence answer)` is the Jev/Kev display confidence: `concentration`, `(pmax-1/k)/(1-1/k)`, for a choice; a distance-based value for a score; the model's own value for a box. It is **not** P(correct).
 
@@ -48,6 +50,17 @@ Question ids are caller metadata, not model input. Isolation: changing sibling i
 - `check-decision-request` runs before each `decide`: a missing capability (`:box` `:images` `:none`) is `decision-unsupported`; more than `backend-limit` allows (`:questions` `:options` `:levels`) is `decision-schema-error`.
 - `decision-rate-limited` (a `decision-unavailable`) carries `retry-after`. `decision-usage-cached-input-tokens` is part of the input tokens.
 - For backend authors: `map-content-images` replaces images with the wire form, `content-has-image-p` finds them.
+
+## Any LLM as a decision model (0.3.0)
+
+```lisp
+(asdf:load-system "decision-protocol/llm")
+
+(decision-protocol/llm:make-llm-decision-backend
+ (llm-protocol-openai:make-openai-compat-backend :base-url "http://127.0.0.1:8020/v1"))
+```
+
+It letters the options, lets the model generate one token and reads the probabilities of the letters. One request per question, at most 20 options, text only. The probabilities are raw: fit a temperature with eval-protocol before you set thresholds. A model that thinks first does not work; its first token is no letter, which is a `decision-schema-error`.
 
 ```lisp
 (asdf:test-system "decision-protocol")
