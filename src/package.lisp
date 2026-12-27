@@ -92,6 +92,15 @@
            #:decision-image-octets
            #:decision-image-url
            #:decision-image-format
+           #:decision-media
+           #:decision-media-p
+           #:make-decision-media
+           #:decision-media-kind
+           #:decision-media-octets
+           #:decision-media-url
+           #:decision-media-type
+           #:map-content-media
+           #:content-media-kinds
            #:map-content-images
            #:content-has-image-p
            #:box-question

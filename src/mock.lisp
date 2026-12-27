@@ -10,7 +10,8 @@
    (handler :initarg :handler :accessor mock-decision-handler :initform nil)
    (fail-ids :initarg :fail-ids :accessor mock-decision-fail-ids :initform nil)
    (capabilities :initarg :capabilities :accessor mock-decision-capabilities
-                 :initform '(:batch :permute :separate :box :images :none)))
+                 :initform '(:batch :permute :separate :box :none
+                             :images :audio :video :documents)))
   (:documentation
    "Fixture backend. ANSWERS is an alist/hash of question-id → mass, or a
     DECISION-ANSWER (the only form for a box question or a refusal).
@@ -23,8 +24,8 @@
 
 (defun make-mock-decision-backend (&key answers (rule :uniform) handler
                                      fail-ids
-                                     (capabilities '(:batch :permute :separate
-                                                     :box :images :none)))
+                                     (capabilities '(:batch :permute :separate :box :none
+                                                     :images :audio :video :documents)))
   (make-instance 'mock-decision-backend
                  :answers answers
                  :rule rule

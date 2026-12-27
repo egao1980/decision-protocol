@@ -473,8 +473,10 @@
 
 (defgeneric backend-supports-p (backend capability)
   (:documentation
-   "T when BACKEND supports CAPABILITY: :batch :permute :separate, :box (box
-    questions), :images (DECISION-IMAGE in the request), :none (ALLOW-NONE)."))
+   "T when BACKEND supports CAPABILITY: :batch; :box (box questions); :none
+    (ALLOW-NONE); :images, :audio, :video, :documents (DECISION-MEDIA in the
+    request). :permute and :separate mean that the service does it in one call;
+    PERMUTE and DECIDE-SEPARATE work without them, with more calls."))
 
 (defmethod backend-supports-p (backend capability)
   (declare (ignore backend capability))
@@ -506,14 +508,18 @@
                    (%schema-error (format nil "~a ~(~a~), the limit is ~a"
                                           count limit most)
                                   :request request :question question))))
-             (image-p (question)
-               (or (content-has-image-p (question-instructions question))
-                   (content-has-image-p (question-criteria question)))))
+             (kinds (question)
+               (append (content-media-kinds (question-instructions question))
+                       (content-media-kinds (question-criteria question)))))
       (when (some #'box-question-p questions)
         (need :box))
-      (when (or (content-has-image-p (decision-request-state request))
-                (some #'image-p questions))
-        (need :images))
+      (dolist (kind (append (content-media-kinds (decision-request-state request))
+                            (mapcan #'kinds questions)))
+        (need (ecase kind
+                (:image :images)
+                (:audio :audio)
+                (:video :video)
+                (:document :documents))))
       (when (decision-request-allow-none request)
         (need :none))
       (check :questions (length questions) nil)
@@ -561,43 +567,71 @@
   (error 'decision-unsupported
          :message (format nil "not a decision backend: ~s" backend)))
 
+(defun %ask-alone (backend request question)
+  "DECIDE only QUESTION, with the rest of REQUEST as it is."
+  (decide backend
+          (make-decision-request :state (decision-request-state request)
+                                 :questions (list question)
+                                 :model (decision-request-model request)
+                                 :allow-none (decision-request-allow-none request))))
+
 (defgeneric permute (backend request question-id &key n-perm seed)
   (:documentation
-   "Option-order sweep for QUESTION-ID. → list of DECISION-ANSWER.
-    Default signals DECISION-UNSUPPORTED unless the backend supports :permute."))
+   "Ask QUESTION-ID with its options in different orders. → list of
+    DECISION-ANSWER, for eval-protocol's OPTION-ORDER-SPREAD.
+    By default one DECIDE per order: N-PERM rotations of a choice question,
+    the given order first, at most one per option. SEED is for a service that
+    shuffles."))
 
-(defmethod permute (backend request question-id &key n-perm seed)
-  (declare (ignore request question-id n-perm seed))
-  (error 'decision-unsupported
-         :capability :permute
-         :message (format nil "backend ~s does not support :permute" backend)))
+(defmethod permute (backend request question-id &key (n-perm 2) seed)
+  (declare (ignore seed))
+  (let* ((request (coerce-decision-request request))
+         (question (find question-id (decision-request-questions request)
+                         :key #'question-id :test #'equal)))
+    (unless question
+      (%schema-error (format nil "no question with id ~s" question-id)
+                     :request request))
+    (unless (choice-question-p question)
+      (error 'decision-unsupported
+             :capability :permute
+             :question question
+             :message "only the options of a choice question can change places"))
+    (let ((options (question-criteria question)))
+      (loop for start from 0 below (max 1 (min n-perm (length options)))
+            for turned = (make-choice-question
+                          :id question-id
+                          :instructions (question-instructions question)
+                          :criteria (append (nthcdr start options)
+                                            (subseq options 0 start)))
+            append (decision-result-answers
+                    (%ask-alone backend request turned))))))
 
 (defgeneric decide-separate (backend request)
   (:documentation
-   "Answer each question in isolation (no sibling question text).
-    Default splits REQUEST into singles when BACKEND supports :separate."))
+   "Answer each question in isolation (no sibling question text). By default
+    one DECIDE per question, with SKIP-QUESTION for each and the usage added
+    up. Compare with DECIDE to see whether bundling changes the answers."))
 
 (defmethod decide-separate (backend request)
-  (unless (backend-supports-p backend :separate)
-    (error 'decision-unsupported
-           :capability :separate
-           :message (format nil "backend ~s does not support :separate" backend)))
-  (let* ((request (coerce-decision-request request))
-         (model (resolve-model backend (decision-request-model request)))
-         (answers
-          (mapcan (lambda (q)
-                    (copy-list
-                     (decision-result-answers
-                      (decide backend
-                              (make-decision-request
-                               :state (decision-request-state request)
-                               :questions (list q)
-                               :model (decision-request-model request))))))
-                  (decision-request-questions request))))
-    (make-decision-result
-     :model model
-     :answers answers
-     :usage (make-decision-usage))))
+  (let ((request (coerce-decision-request request))
+        (model nil)
+        (usages nil))
+    (let ((answers (map-decision-questions
+                    (decision-request-questions request)
+                    (lambda (question)
+                      (let ((result (%ask-alone backend request question)))
+                        (setf model (or (decision-result-model result) model))
+                        (when (decision-result-usage result)
+                          (push (decision-result-usage result) usages))
+                        (first (decision-result-answers result)))))))
+      (flet ((total (reader) (reduce #'+ usages :key reader)))
+        (make-decision-result
+         :model model
+         :answers answers
+         :usage (make-decision-usage
+                 :input-tokens (total #'decision-usage-input-tokens)
+                 :cached-input-tokens (total #'decision-usage-cached-input-tokens)
+                 :output-tokens (total #'decision-usage-output-tokens)))))))
 
 (defmethod decide-separate :around (backend request)
   (when backend
