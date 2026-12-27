@@ -42,6 +42,15 @@
 (defun ordinal-question-p (object)
   (typep object 'ordinal-question))
 
+(defclass box-question (decision-question) ()
+  (:documentation
+   "Where is the described object in an image of the state? No criteria.
+    A box always comes back, also for an absent object: ask a binary question
+    beside it when the object may be missing."))
+
+(defun box-question-p (object)
+  (typep object 'box-question))
+
 (defun %schema-error (message &key request question)
   (error 'decision-schema-error
          :message message
@@ -103,6 +112,9 @@
                    :instructions (or instructions "")
                    :criteria levels)))
 
+(defun make-box-question (&key id instructions)
+  (make-instance 'box-question :id id :instructions (or instructions "")))
+
 (defgeneric question-wire-type (question)
   (:documentation "System One wire name: :noul, :choice, or :score."))
 
@@ -115,6 +127,9 @@
 (defmethod question-wire-type ((question ordinal-question))
   :score)
 
+(defmethod question-wire-type ((question box-question))
+  :box)
+
 (defmethod question-wire-type (question)
   (%schema-error (format nil "missing question type: ~s" question)
                  :question question))
@@ -123,16 +138,20 @@
   (:documentation "Option keys for QUESTION (mass keys)."))
 
 (defmethod question-options ((question binary-question))
-  (let ((pairs (%option-pairs (question-criteria question))))
-    (if pairs
-        (mapcar #'car pairs)
-        '(:true :false))))
+  ;; The first option is the yes side, whatever the order of the criteria.
+  (let ((keys (mapcar #'car (%option-pairs (question-criteria question)))))
+    (if (subsetp keys '(:true :false))
+        '(:true :false)
+        keys)))
 
 (defmethod question-options ((question choice-question))
   (mapcar #'car (%option-pairs (question-criteria question))))
 
 (defmethod question-options ((question ordinal-question))
   (copy-list (question-criteria question)))
+
+(defmethod question-options ((question box-question))
+  nil)
 
 (defun %plist-sans (plist &rest keys)
   (loop for (k v) on plist by #'cddr
@@ -154,23 +173,30 @@
            ((:noul :binary) (apply #'make-binary-question args))
            ((:choice) (apply #'make-choice-question args))
            ((:ordinal :score) (apply #'make-ordinal-question args))
+           ((:box) (apply #'make-box-question args))
            (t (%schema-error (format nil "unknown question type: ~s" type)))))))))
 
 (defclass decision-request ()
   ((state :initarg :state :reader decision-request-state :initform nil)
    (questions :initarg :questions :reader decision-request-questions
               :initform nil)
-   (model :initarg :model :reader decision-request-model :initform nil)))
+   (model :initarg :model :reader decision-request-model :initform nil)
+   (allow-none :initarg :allow-none :reader decision-request-allow-none
+               :initform nil))
+  (:documentation
+   "ALLOW-NONE asks for the probability that no option of a choice question
+    fits (DECISION-ANSWER-NONE-PROBABILITY)."))
 
 (defun decision-request-p (object)
   (typep object 'decision-request))
 
-(defun make-decision-request (&key state questions model)
+(defun make-decision-request (&key state questions model allow-none)
   (check-type questions list)
   (make-instance 'decision-request
                  :state state
                  :questions (mapcar #'coerce-question questions)
-                 :model model))
+                 :model model
+                 :allow-none allow-none))
 
 (defun coerce-decision-request (object)
   (etypecase object
@@ -249,7 +275,8 @@
                  :winner (or winner (%winner mass))))
 
 (defun concentration (distribution)
-  "Jev/Kev display helper: (pmax-1/k)/(1-1/k) for k>1, else 1.0.
+  "(pmax-1/k)/(1-1/k) for k>1, else 1: the Jev/Kev confidence of a choice
+   question. ANSWER-CONFIDENCE also covers score and box questions.
 
    This is NOT P(correct). Do not store it as a correctness probability;
    policies must use the full mass (or an explicit expected-utility cut)."
@@ -264,13 +291,19 @@
 
 (defclass decision-answer ()
   ((question :initarg :question :reader decision-answer-question)
-   (distribution :initarg :distribution :reader decision-answer-distribution)
+   (distribution :initarg :distribution :reader decision-answer-distribution
+                 :initform nil)
    (score :initarg :score :reader decision-answer-score :initform nil)
+   (none-probability :initarg :none-probability
+                     :reader decision-answer-none-probability :initform nil)
    (rationale :initarg :rationale :reader decision-answer-rationale
               :initform nil))
   (:documentation
    "Question plus full DISTRIBUTION. SCORE is a derived ordinal expectation
-    when present. Do not store concentration as P(correct)."))
+    when present. NONE-PROBABILITY is the probability that no option fits, or
+    NIL when the backend did not report it; it is not part of the mass.
+    DISTRIBUTION is NIL for BOX-ANSWER and REFUSED-ANSWER.
+    Do not store concentration as P(correct)."))
 
 (defun decision-answer-p (object)
   (typep object 'decision-answer))
@@ -287,27 +320,117 @@
                  (incf acc (* index (cdr cell)))))
       acc)))
 
-(defun make-decision-answer (&key question distribution score rationale)
+(defun make-decision-answer (&key question distribution score rationale
+                               none-probability)
   (when question (check-type question decision-question))
   (when distribution (check-type distribution probability-distribution))
   (make-instance 'decision-answer
                  :question question
                  :distribution distribution
-                 :score (or score (%ordinal-expectation question distribution))
+                 :score (or score
+                            (and distribution
+                                 (%ordinal-expectation question distribution)))
+                 :none-probability none-probability
                  :rationale rationale))
+
+(defclass box-region ()
+  ((top :initarg :top :reader box-region-top)
+   (bottom :initarg :bottom :reader box-region-bottom)
+   (left :initarg :left :reader box-region-left)
+   (right :initarg :right :reader box-region-right))
+  (:documentation
+   "Edges as fractions of the image height and width; (0, 0) is the top left."))
+
+(defun make-box-region (&key top bottom left right)
+  (flet ((fraction-p (x) (and (%finite-nonneg-p x) (<= x 1))))
+    (unless (and (every #'fraction-p (list top bottom left right))
+                 (<= top bottom)
+                 (<= left right))
+      (%schema-error
+       (format nil "invalid box: top ~s bottom ~s left ~s right ~s"
+               top bottom left right))))
+  (make-instance 'box-region :top top :bottom bottom :left left :right right))
+
+(defun box-region-pixels (region width height)
+  "REGION in an image of WIDTH by HEIGHT pixels, as (values left top right bottom)."
+  (flet ((scale (fraction size) (nth-value 0 (round (* fraction size)))))
+    (values (scale (box-region-left region) width)
+            (scale (box-region-top region) height)
+            (scale (box-region-right region) width)
+            (scale (box-region-bottom region) height))))
+
+(defclass box-answer (decision-answer)
+  ((region :initarg :region :reader box-answer-region)
+   (confidence :initarg :confidence :reader box-answer-confidence :initform nil))
+  (:documentation "REGION and the model's own CONFIDENCE in it (0 to 1, or NIL)."))
+
+(defun box-answer-p (object)
+  (typep object 'box-answer))
+
+(defun make-box-answer (&key question region confidence)
+  (check-type region box-region)
+  (make-instance 'box-answer
+                 :question question :region region :confidence confidence))
+
+(defclass refused-answer (decision-answer) ()
+  (:documentation "The model refused this question. The others are answered."))
+
+(defun refused-answer-p (object)
+  (typep object 'refused-answer))
+
+(defun make-refused-answer (&key question rationale)
+  (make-instance 'refused-answer :question question :rationale rationale))
+
+(defun %ordinal-confidence (question distribution)
+  "max(0, 1 - E|level - mode| / D); D is the mean distance to the middle level."
+  (let* ((levels (question-options question))
+         (mass (distribution-mass distribution))
+         (n (length levels))
+         (mode (position (distribution-winner distribution) levels :test #'equal))
+         (spread (loop for level in levels
+                       for i from 0
+                       sum (* (abs (- i mode))
+                              (or (cdr (assoc level mass :test #'equal)) 0))))
+         (uniform (/ (loop for i below n sum (abs (- i (/ (1- n) 2)))) n)))
+    (if (zerop uniform)
+        1
+        (max 0 (- 1 (/ spread uniform))))))
+
+(defgeneric answer-confidence (answer)
+  (:documentation
+   "The Jev/Kev display confidence of ANSWER, or NIL for a refusal.
+    Choice and binary: CONCENTRATION. Score: one minus the scaled distance from
+    the most likely level. Box: the value the model reported.
+    It says how peaked the answer is, never P(correct)."))
+
+(defmethod answer-confidence ((answer decision-answer))
+  (let ((question (decision-answer-question answer))
+        (distribution (decision-answer-distribution answer)))
+    (cond ((null distribution) nil)
+          ((ordinal-question-p question)
+           (%ordinal-confidence question distribution))
+          (t (concentration distribution)))))
+
+(defmethod answer-confidence ((answer box-answer))
+  (box-answer-confidence answer))
 
 (defclass decision-usage ()
   ((input-tokens :initarg :input-tokens :reader decision-usage-input-tokens
                  :initform 0)
+   (cached-input-tokens :initarg :cached-input-tokens
+                        :reader decision-usage-cached-input-tokens :initform 0)
    (output-tokens :initarg :output-tokens :reader decision-usage-output-tokens
-                  :initform 0)))
+                  :initform 0))
+  (:documentation "CACHED-INPUT-TOKENS are included in INPUT-TOKENS."))
 
 (defun decision-usage-p (object)
   (typep object 'decision-usage))
 
-(defun make-decision-usage (&key (input-tokens 0) (output-tokens 0))
+(defun make-decision-usage (&key (input-tokens 0) (output-tokens 0)
+                              (cached-input-tokens 0))
   (make-instance 'decision-usage
                  :input-tokens input-tokens
+                 :cached-input-tokens cached-input-tokens
                  :output-tokens output-tokens))
 
 (defclass decision-result ()
@@ -349,11 +472,58 @@
   model)
 
 (defgeneric backend-supports-p (backend capability)
-  (:documentation "T when BACKEND supports CAPABILITY (:batch :permute :separate)."))
+  (:documentation
+   "T when BACKEND supports CAPABILITY: :batch :permute :separate, :box (box
+    questions), :images (DECISION-IMAGE in the request), :none (ALLOW-NONE)."))
 
 (defmethod backend-supports-p (backend capability)
   (declare (ignore backend capability))
   nil)
+
+(defgeneric backend-limit (backend model limit)
+  (:documentation
+   "The most BACKEND accepts for MODEL, or NIL when there is no known limit.
+    LIMIT is :questions (per request), :options (per choice question), :levels
+    (per score question) or :context-tokens.")
+  (:method (backend model limit)
+    (declare (ignore backend model limit))
+    nil))
+
+(defun check-decision-request (backend request)
+  "Signal DECISION-UNSUPPORTED or DECISION-SCHEMA-ERROR when BACKEND cannot
+   take REQUEST. DECIDE and DECIDE-SEPARATE call this first. :context-tokens is
+   not checked: only the server counts tokens."
+  (let* ((request (coerce-decision-request request))
+         (questions (decision-request-questions request))
+         (model (decision-request-model request)))
+    (labels ((need (capability)
+               (unless (backend-supports-p backend capability)
+                 (error 'decision-unsupported :capability capability
+                                              :request request)))
+             (check (limit count question)
+               (let ((most (backend-limit backend model limit)))
+                 (when (and most (> count most))
+                   (%schema-error (format nil "~a ~(~a~), the limit is ~a"
+                                          count limit most)
+                                  :request request :question question))))
+             (image-p (question)
+               (or (content-has-image-p (question-instructions question))
+                   (content-has-image-p (question-criteria question)))))
+      (when (some #'box-question-p questions)
+        (need :box))
+      (when (or (content-has-image-p (decision-request-state request))
+                (some #'image-p questions))
+        (need :images))
+      (when (decision-request-allow-none request)
+        (need :none))
+      (check :questions (length questions) nil)
+      (dolist (question questions)
+        (typecase question
+          (choice-question
+           (check :options (length (question-options question)) question))
+          (ordinal-question
+           (check :levels (length (question-options question)) question)))))
+    request))
 
 (defun %answer-question (function question)
   "Call FUNCTION on QUESTION. Establishes SKIP-QUESTION for this item."
@@ -377,8 +547,11 @@
     Restarts at this boundary: RETRY, USE-VALUE, SKIP-QUESTION."))
 
 (defmethod decide :around (backend request)
-  (declare (ignore backend request))
-  (call-with-decision-restarts (lambda () (call-next-method))))
+  (call-with-decision-restarts
+   (lambda ()
+     (when backend
+       (check-decision-request backend request))
+     (call-next-method))))
 
 (defmethod decide ((backend null) request)
   (decide (%ensure-backend backend) request))
@@ -425,3 +598,8 @@
      :model model
      :answers answers
      :usage (make-decision-usage))))
+
+(defmethod decide-separate :around (backend request)
+  (when backend
+    (check-decision-request backend request))
+  (call-next-method))
