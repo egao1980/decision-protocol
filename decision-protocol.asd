@@ -1,5 +1,5 @@
 (defsystem "decision-protocol"
-  :version "0.3.0"
+  :version "0.4.0"
   :description "CLOS decision protocol for cl-stack (typed batched probabilities)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -14,7 +14,7 @@
   :in-order-to ((test-op (test-op "decision-protocol/tests"))))
 
 (defsystem "decision-protocol/llm"
-  :version "0.3.0"
+  :version "0.4.0"
   :description "decision-protocol backend over any llm-protocol model with token log probabilities"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -31,6 +31,7 @@
   :components ((:file "package")
                (:file "protocol-test")
                (:file "features-test")
+               (:file "media-test")
                (:file "llm-test")
                (:file "restarts-test")
                (:file "isolation-test")

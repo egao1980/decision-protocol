@@ -29,7 +29,7 @@ Lispy **CLOS** decision API for [cl-stack](https://github.com/egao1980/cl-stack)
 
 Question ids are caller metadata, not model input. Isolation: changing sibling instructions should not change another question's mass (except via shared `state`). The mock guarantees it; for a real model measure it, since batching can flip answers ([arXiv 2611.12521](https://arxiv.org/abs/2611.12521)). Alias models (`kev-latest`, `jev-latest`) resolve onto `decision-result-model`.
 
-`decide` establishes `retry`, `use-value`, and per-question `skip-question`. `permute` / `decide-separate` are optional (`:permute` / `:separate`); the default methods signal `decision-unsupported`.
+`decide` establishes `retry`, `use-value`, and per-question `skip-question`. `permute` (options in other orders) and `decide-separate` (one request per question) work on every backend (0.4.0): by default they call `decide` several times. `:permute` / `:separate` mean that the service does it in one call.
 
 ## Images, boxes, refusals, none (0.2.0)
 
@@ -47,9 +47,18 @@ Question ids are caller metadata, not model input. Isolation: changing sibling i
 - A box question always gets a `box-answer` (`box-answer-region`, `box-answer-confidence`), also for an absent object, so ask the `noul` beside it. `box-region-pixels` converts the fractions.
 - `refused-answer`: the model refused this question; the others are answered. Its distribution is `NIL`, as for a box.
 - `:allow-none t` on the request asks for `decision-answer-none-probability`, the probability that no option fits. It is not part of the mass.
-- `check-decision-request` runs before each `decide`: a missing capability (`:box` `:images` `:none`) is `decision-unsupported`; more than `backend-limit` allows (`:questions` `:options` `:levels`) is `decision-schema-error`.
+- `check-decision-request` runs before each `decide`: a missing capability (`:box` `:images` `:audio` `:video` `:documents` `:none`) is `decision-unsupported`; more than `backend-limit` allows (`:questions` `:options` `:levels`) is `decision-schema-error`.
 - `decision-rate-limited` (a `decision-unavailable`) carries `retry-after`. `decision-usage-cached-input-tokens` is part of the input tokens.
 - For backend authors: `map-content-images` replaces images with the wire form, `content-has-image-p` finds them.
+
+## Audio, video, PDF (0.4.0)
+
+```lisp
+(stack-decision:make-decision-media :kind :audio :media-type "audio/wav" :octets octets)
+(stack-decision:make-decision-media :kind :document :url "https://example.com/invoice.pdf")
+```
+
+They go into the state like an image. A backend without `:audio`, `:video` or `:documents` signals `decision-unsupported` before the call. For backend authors: `map-content-media`, `content-media-kinds`; `decision-image` is a `decision-media`.
 
 ## Any LLM as a decision model (0.3.0)
 
